@@ -1,0 +1,351 @@
+"""Read the offline account ZIP from GF2-csv_exporter 1.6.2, without extracting files."""
+import csv
+import hashlib
+import io
+import json
+import re
+import zipfile
+from datetime import datetime
+from pathlib import Path
+
+from convert import empty, identifier, number
+
+VERSION = '1.6.2'
+BUNDLE = 'gfl2_user_csv_bundle.zip'
+KEY_TYPES = {'fixed_keys','common_keys','expansion_keys','bond_keys'}
+CORE = ('dolls.csv','weapons.csv','attachments.csv','common_keys.csv','items.csv')
+OBSERVED = ('attachment_affixes.csv','formation_saved_groups.csv','formation_slots.csv',
+            'formation_slot_equipment_refs.csv','formation_slot_key_ids.csv')
+STATES = {'panel-state.csv':'gf2-panel-state-3','equipment-state.csv':'gf2-equipment-state-1'}
+TABLES = CORE + OBSERVED + tuple(STATES) + (
+    'doll_progress.csv','doll_skills.csv','doll_helix.csv','doll_key_values.csv',
+    'doll_core_slots.csv','remolding_details.csv','remolding_options.csv','equipment_owner_links.csv')
+
+
+def check(condition):
+    if not condition:
+        raise ValueError('지원하지 않는 백업 형식 또는 손상된 데이터')
+
+
+def unique(pairs):
+    data = dict(pairs)
+    check(len(data)==len(pairs))
+    return data
+
+
+def tables(path):
+    # Only read named local data, never execute the exporter or unpack the ZIP.
+    with zipfile.ZipFile(path) as z:
+        names = z.namelist()
+        check(len(names)==len(set(names)) and len(names)<=100)
+        def read(name, limit=24*1024*1024):
+            check(z.getinfo(name).file_size <= limit)
+            return z.read(name)
+        raw = read('manifest.json',4*1024*1024)
+        meta = json.loads(raw,object_pairs_hook=unique)
+        check(meta['schema_id']=='gfl2-user-csv-backup' and meta['schema_version']==1
+              and meta['exporter_version']==VERSION and meta['account_data_contract']==36
+              and meta['account_csv_schema']==17 and meta['export_reason']=='login_sync'
+              and meta['account_packet_coverage']['all_13_decoded_without_error'] is True)
+        state = json.loads(read('state_manifest.json',16384),object_pairs_hook=unique)
+        binding = hashlib.sha256(raw).hexdigest()
+        check(state['schema']=='gf2-embedded-state-1' and state['base_manifest_sha256']==binding)
+        rows = {}
+        extra = 'additional_doll_observations.csv'
+        has_extra = meta['datasets'].get(extra,{}).get('present') is True
+        check(has_extra == (extra in names))
+        for name in TABLES + ((extra,) if has_extra else ()):
+            if name in STATES:
+                info = state['files'][name]
+            else:
+                info = meta['datasets'][name]
+                expected = 'partial_decoder_observed' if name in CORE else 'observed_projection'
+                if name in OBSERVED or name==extra:
+                    expected = 'observed'
+                check(info['present'] is True and info['status']==expected)
+            buf = read(name)
+            check(info['bytes']==len(buf) and info['sha256']==hashlib.sha256(buf).hexdigest())
+            reader = csv.DictReader(io.StringIO(buf.decode('utf-8-sig'),newline=''),strict=True)
+            fields = reader.fieldnames
+            check(fields and len(fields)==len(set(fields)))
+            if name not in STATES:
+                check(fields==info['columns'])
+            rows[name] = []
+            for r in reader:
+                check(None not in r and None not in r.values() and len(rows[name])<200000)
+                if name in STATES:
+                    check(r['schema']==STATES[name] and r['bundle_sha256']==binding)
+                rows[name].append(r)
+            if name not in STATES:
+                check(len(rows[name])==info['rows'])
+            if name in CORE:
+                check(len(rows[name])==meta['counts'][name.removesuffix('.csv')])
+        check(len(rows['remolding_details.csv'])==meta['counts']['remoldings'])
+        check(len(rows['formation_saved_groups.csv'])==meta['counts']['formations'])
+    return meta,rows
+
+
+def index(rows,field):
+    result = {}
+    for row in rows:
+        key = identifier(row[field])
+        check(key not in result and int(key)>0)
+        result[key] = row
+    return result
+
+
+def import_bundle(path,synthetic=False,total=None):
+    meta,rows = tables(path)
+    stamp = datetime.fromisoformat(meta['exported_at'])
+    check(stamp.tzinfo is not None)
+    out = empty('GF2-csv_exporter',VERSION,synthetic,stamp.isoformat())
+    out['selection']['mode'] = 'allAvailable'
+    catalog = meta['reference_data']['sha256']
+    check(re.fullmatch('[a-f0-9]{64}',catalog))
+    out['metadata'].update(catalogVersion=catalog,reportedTotal=total)
+    out['warnings'] = ['rosterNotVerifiedInGame','rankAndOathNeedReview']
+    labels = json.loads(Path(__file__).with_name('doll_names_ko.json').read_bytes())
+    names = labels['names'] if labels['referenceSha256']==catalog else {}
+    base = index(rows['dolls.csv'],'doll_id')
+    progress = index(rows['doll_progress.csv'],'doll_id')
+    panel = index(rows['panel-state.csv'],'doll_id')
+    check(base and base.keys()==panel.keys() and progress.keys()<=base.keys())
+    weapons = index(rows['weapons.csv'],'uid')
+    weapon_keys = {uid:f'w{i}' for i,uid in enumerate(weapons,1)}
+    dolls = {}
+    for i,(code,row) in enumerate(base.items(),1):
+        uid = row['weapon_uid']
+        key = f'd{i}'
+        weapon = weapon_keys.get(uid)
+        if uid not in ('','0') and (not weapon or weapons[uid]['equipped_doll_id']!=code):
+            out['warnings'].append(key+':checkWeapon')
+        p = progress.get(code)
+        if not p:
+            out['warnings'].append(key+':missingProgress')
+        def observed(flag,field):
+            if not p:
+                return None
+            check(p[flag] in ('0','1'))
+            return number(p[field]) if p[flag]=='1' else None
+        d = dict(key=key,typeId=code,evidence=['loginInventory'],level=number(row['level']),
+                 classStage=number(row['class_stage']),rank=number(row['rank']),dupes=None,
+                 weaponKey=weapon,affinityLevel=observed('affinity_present','affinity_level'),
+                 affinityXp=observed('affinity_present','affinity_cumulative_xp'),
+                 coreLevel=observed('core_present','core_level'),
+                 oathCandidate=True if panel[code]['oath_state_candidate']=='positive_flag' else None,
+                 skills=[],helix=[],keys=[])
+        if code in names:
+            d['name'] = names[code]
+        else:
+            out['warnings'].append(key+':unknownName')
+        if row['rank_reference_status']=='catalog_consistent' and d['rank'] in range(7):
+            d['dupes']=d['rank']
+        dolls[code] = d
+        out['dolls'].append(d)
+    # Extra observations can describe alternate forms. They do not prove ownership.
+    extra_owners = {}
+    for code,r in index(rows.get('additional_doll_observations.csv',[]),'doll_id').items():
+        base_id = r['promotion_base_doll_id']
+        if (r['promotion_reference_status']!='catalog_pair_linked' or base_id not in dolls
+                or r['promotion_promoted_doll_id']!=code or code in dolls):
+            out['warnings'].append('unmatchedAdditionalObservation')
+            continue
+        uid = r['weapon_uid']
+        wk = None
+        if (r['weapon_reference_status']=='verified' and uid in weapons
+                and weapons[uid]['equipped_doll_id']==code):
+            wk = weapon_keys[uid]
+            extra_owners[uid] = code
+        out.setdefault('additionalForms',[]).append(dict(typeId=code,name=names.get(code),
+            baseDollKey=dolls[base_id]['key'],level=number(r['level']),rank=number(r['rank']),
+            weaponKey=wk,evidence='additionalObservation'))
+    for uid,row in weapons.items():
+        owner = row['equipped_doll_id']
+        if uid not in extra_owners and owner not in ('','0') and (owner not in base or base[owner]['weapon_uid']!=uid):
+            out['warnings'].append(weapon_keys[uid]+':checkOwner')
+        out['weapons'].append(dict(key=weapon_keys[uid],typeId=identifier(row['item_id']),
+                                   level=number(row['level']),rank=number(row['rank']),
+                                   dollKey=dolls.get(owner,{}).get('key')))
+        if uid in extra_owners:
+            out['weapons'][-1]['formTypeId']=extra_owners[uid]
+    for table,field in [('doll_skills.csv','skills'),('doll_helix.csv','helix'),('doll_key_values.csv','keys')]:
+        seen = set()
+        for r in rows[table]:
+            code = identifier(r['doll_id'])
+            kind = r.get('kind') if field=='keys' else None
+            position = number(r['position'])
+            slot = (code,kind,position)
+            check(code in dolls and position and slot not in seen)
+            seen.add(slot)
+            entry = dict(position=position)
+            if field=='keys':
+                if kind in ('common_uids','bond_uids'):
+                    continue
+                check(kind in KEY_TYPES)
+                entry.update(kind=kind,typeId=identifier(r['value']) if r['value'] else None)
+            elif field=='skills':
+                entry['skillId'] = identifier(r['skill_id']) if r['skill_id'] else None
+            else:
+                entry['valueRaw'] = identifier(r['value_raw']) if r['value_raw'] else None
+                entry['nodeCountCandidate'] = (number(r['mask_set_bit_count_candidate'])
+                    if r['mask_pattern_status']=='observed_contiguous_mask_candidate' else None)
+            dolls[code][field].append(entry)
+    out['coverage']['dolls'] = 'partial'
+    if progress or any(d['level'] is not None for d in out['dolls']):
+        out['coverage']['progression'] = 'partial'
+    if weapons:
+        out['coverage']['weapons'] = 'partial'
+    inventory(rows, out, dolls, weapon_keys)
+    if total is not None and total!=len(base):
+        out['warnings'].append('reportedTotalMismatch')
+    return out
+
+
+def inventory(rows, out, dolls, weapons):
+    warn = out['warnings'].append
+    weapon_records = dict(zip(weapons,out['weapons']))
+    parts, keys, growth = {}, {}, {}
+    lookup = {'attachment':parts, 'common_key':keys, 'remolding':growth}
+
+    def ref(table,uid):
+        if uid in ('','0'):
+            return None
+        check(uid in table)
+        return table[uid]['key']
+
+    for uid,r in index(rows['attachments.csv'],'uid').items():
+        weapon = r['weapon_uid']
+        part = dict(key=f'a{len(parts)+1}',typeId=identifier(r['part_id']),
+                    weaponKey=ref(weapon_records,weapon),
+                    weaponState='unknown' if not weapon else 'unequipped' if weapon=='0' else 'linked',
+                    upgradeCandidate=number(r['upgrade_level_candidate']),options=[])
+        parts[uid]=part
+        out['attachments'].append(part)
+    for uid,r in index(rows['common_keys.csv'],'uid').items():
+        key=dict(key=f'k{len(keys)+1}',typeId=identifier(r['key_id']),keyType=number(r['key_type']))
+        keys[uid]=key
+        out['commonKeys'].append(key)
+    for uid,r in index(rows['remolding_details.csv'],'uid').items():
+        core=dict(key=f'g{len(growth)+1}',typeId=identifier(r['model_id']),options=[])
+        growth[uid]=core
+        out['growthData'].append(core)
+    for uid,r in index(rows['items.csv'],'item_id').items():
+        out['resources']['items'].append(dict(typeId=uid,count=number(r['quantity']),
+                                              categoryCode=number(r['item_category_code'])))
+    for name,group in [('attachment_affixes.csv',parts),('remolding_options.csv',growth)]:
+        for r in positioned(rows[name],'uid','position'):
+            opts=group[r['uid']]['options']
+            pos=number(r['position'])
+            if group is parts:
+                opts.append(dict(position=pos,typeId=identifier(r['affix_id']),statCode=number(r['stat_code']),
+                                 rollUnits=number(r['roll_units']),calibrationUnitsCandidate=number(r['calibration_units_candidate']),
+                                 baseMilliCandidate=number(r['base_stat_milli_candidate']),
+                                 amplifiedMilliCandidate=number(r['amplified_stat_milli_candidate'])))
+            else:
+                opts.append(dict(position=pos,typeId=identifier(r['option_id']),tier=number(r['option_level'])))
+    for r in rows['attachments.csv']:
+        count=number(r['affix_count'])
+        if count is None:
+            warn(parts[r['uid']]['key']+':unknownAffixes')
+        else:
+            check(count==len(parts[r['uid']]['options']))
+    for r in rows['equipment-state.csv']:
+        check(r['kind'] in ('weapon','attachment'))
+        item=(parts if r['kind']=='attachment' else weapon_records)[r['uid']]
+        check(item['typeId']==r['model_id'] and 'lockedCandidate' not in item)
+        flag=r['lock_candidate']
+        check(flag in ('','1','0'))
+        item['lockedCandidate']=None if flag=='' else flag=='1'
+    check(len(rows['equipment-state.csv'])==len(parts)+len(weapons))
+    for r in rows['equipment_owner_links.csv']:
+        check(r['kind'] in ('common_key','remolding'))
+        obj=lookup[r['kind']][r['uid']]
+        check('dollKey' not in obj)
+        status=r['reference_status']
+        obj['dollKey']=None
+        obj['ownerState']='unknown'
+        if status=='verified':
+            obj['dollKey']=dolls[r['owner_doll_id']]['key']
+            obj['ownerState']='linked'
+        elif status=='detached' and r['owner_doll_id']=='0':
+            obj['ownerState']='unequipped'
+        elif status!='detached':
+            warn(obj['key']+':checkOwner')
+    check(len(rows['equipment_owner_links.csv'])==len(keys)+len(growth))
+    for r in positioned(rows['doll_core_slots.csv'],'doll_id','slot'):
+        d=dolls[r['doll_id']]
+        d.setdefault('growthSlots',[]).append(dict(slot=number(r['slot']),growthKey=ref(growth,r['uid'])))
+    for r in rows['doll_key_values.csv']:
+        if r['kind'] in ('common_uids','bond_uids'):
+            d=dolls[r['doll_id']]
+            d.setdefault('keySlots',[]).append(dict(position=number(r['position']),
+                kind='bond' if r['kind']=='bond_uids' else 'common',commonKey=ref(keys,r['value'])))
+    saved_formations(rows,out,dolls,weapon_records,lookup)
+    for field in ('attachments','growthData','commonKeys','formations','items'):
+        if (out['resources'] if field=='items' else out)[field]:
+            out['coverage'][field]='partial'
+
+
+def positioned(rows,*columns):
+    seen=set()
+    for row in rows:
+        key=tuple(row[k] for k in columns)
+        check(key not in seen and number(key[-1]))
+        seen.add(key)
+        yield row
+
+
+def saved_formations(rows,out,dolls,weapons,lookup):
+    groups=index(rows['formation_saved_groups.csv'],'formation_position')
+    members={}
+    seen={p:set() for p in groups}
+    for pos in groups:
+        out['formations'].append(dict(key='f'+pos,members=[]))
+    forms=dict(zip(groups,out['formations']))
+
+    def saved_ref(pos,table,uid,status):
+        if status!='verified':
+            if status not in ('empty','not_observed'):
+                out['warnings'].append('f'+pos+':unresolved')
+            return None
+        key=table[uid]['key']
+        if key in seen[pos]:
+            out['warnings'].append('f'+pos+':duplicate:'+key)
+        seen[pos].add(key)
+        return key
+
+    for r in positioned(rows['formation_slots.csv'],'formation_position','slot_position'):
+        pos,slot=r['formation_position'],r['slot_position']
+        check(number(slot)<=number(groups[pos]['slot_count']))
+        code=r['doll_id']
+        dk=saved_ref(pos,dolls,code,'verified' if code in dolls else 'unmatched' if code else 'empty')
+        wk=saved_ref(pos,weapons,r['weapon_uid'],r['weapon_reference_status'])
+        m=dict(slot=number(slot),dollKey=dk,weaponKey=wk,equipment=[],keys=[])
+        if dk and wk and dolls[code]['weaponKey'] and dolls[code]['weaponKey']!=wk:
+            out['warnings'].append('f'+pos+':differentWeapon:'+dk)
+        members[pos,slot]=m
+        forms[pos]['members'].append(m)
+    for pos,r in groups.items():
+        check(len(forms[pos]['members'])==number(r['slot_count']))
+    for r in positioned(rows['formation_slot_equipment_refs.csv'],'formation_position',
+                        'slot_position','source_field','reference_position'):
+        pos=r['formation_position']
+        m=members[pos,r['slot_position']]
+        kind=r['reference_kind']
+        tag={'3':'attachment','6':'common_key','9':'bond_key','7.2':'remolding'}[r['source_field']]
+        check(kind==('common_key' if tag=='bond_key' else tag))
+        key=saved_ref(pos,lookup[kind],r['uid'],r['reference_status'])
+        m['equipment'].append(dict(position=number(r['reference_position']),kind=tag,key=key))
+        if key and kind=='attachment':
+            weapon=lookup[kind][r['uid']]['weaponKey']
+            if weapon and m['weaponKey'] and weapon!=m['weaponKey']:
+                out['warnings'].append('f'+pos+':differentWeapon:'+key)
+    for r in positioned(rows['formation_slot_key_ids.csv'],'formation_position',
+                        'slot_position','key_kind','key_position'):
+        check(r['key_kind'] in ('fixed_key','expansion_key'))
+        pos=r['formation_position']
+        m=members[pos,r['slot_position']]
+        code=identifier(r['key_id']) if r['reference_status']=='verified' else None
+        if r['reference_status'] not in ('verified','empty'):
+            out['warnings'].append('f'+pos+':unresolvedKey')
+        m['keys'].append(dict(position=number(r['key_position']),kind=r['key_kind'],typeId=code))

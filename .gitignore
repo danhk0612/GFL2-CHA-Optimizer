@@ -1,0 +1,22 @@
+# 로컬 계정 데이터 및 내보내기 결과
+/collector/previews/
+/collector/exports/
+/collector/.login-start.*
+*.zip
+*.log
+*.csv
+*.png
+*.jpg
+*.jpeg
+*.json
+!sample.partial.json
+!/collector/doll_names_ko.json
+!/docs/images/first.png
+!/docs/images/export.png
+!/docs/images/detail.png
+/release/
+*.exe
+*.spec
+__pycache__/
+*.pyc
+*.diff
