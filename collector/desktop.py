@@ -17,7 +17,7 @@ from collect import portable_bundle, wait_bundle, copy_protected_bundle
 from gf2_bundle import import_bundle
 from report import MODES, export, write_verified
 
-VERSION='0.1.1'
+VERSION='0.1.2'
 CACHE=HOME/'last-account.json'
 INK='#172838'
 BG='#f0f4f7'

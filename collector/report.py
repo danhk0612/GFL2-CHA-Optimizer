@@ -8,7 +8,7 @@ MODES={'전체 계정':'all','파티 구성':'party','인형 상세':'detail','�
 STATS={1:'공격력',2:'체력',4:'방어력',9:'치명률%',10:'치명 피해%',29:'공격력%',30:'체력%',33:'방어력%'}
 NESTED={'attachments':['position','typeId','statCode','rollUnits','calibrationUnitsCandidate',
                         'baseMilliCandidate','amplifiedMilliCandidate'],
-        'growthData':['position','typeId','tier']}
+        'growthData':['position','typeId','tier','featureGroupId']}
 
 
 def table(records):
@@ -100,7 +100,12 @@ def select(source,mode,selected=None):
             if r['dollKey'] and r['dollKey'] not in dolls:
                 r.update(dollKey=None,ownerOutsideSelection=True)
     weapons={w['key'] for w in data['weapons']}
-    data['attachments']=[r for r in source['attachments'] if r['weaponKey'] in weapons or r['key'] in keep]
+    data['attachments']=[]
+    for r in source['attachments']:
+        if r['weaponKey'] in weapons:
+            data['attachments'].append(r)
+        elif r['key'] in keep:
+            data['attachments'].append(dict(r,weaponKey=None,ownerOutsideSelection=True) if r['weaponKey'] else r)
     return data
 
 
@@ -115,7 +120,7 @@ def export(source,db,mode='all',selected=None):
         'tables':'columns 순서로 rows를 읽는다. key는 이 파일 안에서만 유효한 개체 참조, typeId는 도감 번호다. reference의 분류별 번호로 이름을 찾는다.',
         'limits':'coverage는 수집 범위다. null은 미확인이다. 선택에서 제외된 항목과 빈 목록을 미보유로 해석하지 않는다. 미확인 재화와 티켓은 0으로 가정하지 않는다.',
         'progress':'dupes는 도감과 일치한 돌파 단계다. 게임 돌파 표시 –는 0돌(명함)이다. dupesCandidate=0은 백업 필드 생략으로 추정한 명함이다. Candidate는 추정값이다. skills는 관측한 설정으로 전체 스킬 레벨이 아니다.',
-        'equipment':'저장 편성은 현재 장착과 다를 수 있다. additionalForms는 보유 수에 더하지 않는다. MilliCandidate는 표시 단위의 1/1000이다.'}
+        'equipment':'저장 편성의 skillVariants와 장비는 현재 설정과 다를 수 있다. attachmentSlots는 관측한 무기 슬롯이며 attachmentKey는 파츠 참조다. additionalForms는 보유 수에 더하지 않는다. MilliCandidate는 표시 단위의 1/1000이다.'}
     for group,fields in NESTED.items():
         if data[group]:
             data[group]=[{**r,'options':[[o.get(k) for k in fields] for o in r['options']]} for r in data[group]]

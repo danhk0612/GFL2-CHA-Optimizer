@@ -17,6 +17,9 @@ CORE = ('dolls.csv','weapons.csv','attachments.csv','common_keys.csv','items.csv
 OBSERVED = ('attachment_affixes.csv','formation_saved_groups.csv','formation_slots.csv',
             'formation_slot_equipment_refs.csv','formation_slot_key_ids.csv')
 STATES = {'panel-state.csv':'gf2-panel-state-3','equipment-state.csv':'gf2-equipment-state-1'}
+OPTIONAL = {'additional_doll_observations.csv':'observed',
+            'weapon_slot_observations.csv':'validated_observed_links',
+            'formation_slot_skill_variants.csv':'observed','formation_slot_skills.csv':'observed'}
 TABLES = CORE + OBSERVED + tuple(STATES) + (
     'doll_progress.csv','doll_skills.csv','doll_helix.csv','doll_key_values.csv',
     'doll_core_slots.csv','remolding_details.csv','remolding_options.csv','equipment_owner_links.csv')
@@ -51,17 +54,15 @@ def tables(path):
         binding = hashlib.sha256(raw).hexdigest()
         check(state['schema']=='gf2-embedded-state-1' and state['base_manifest_sha256']==binding)
         rows = {}
-        extra = 'additional_doll_observations.csv'
-        has_extra = meta['datasets'].get(extra,{}).get('present') is True
-        check(has_extra == (extra in names))
-        for name in TABLES + ((extra,) if has_extra else ()):
+        for name in OPTIONAL:
+            check((meta['datasets'].get(name,{}).get('present') is True)==(name in names))
+        for name in TABLES + tuple(n for n in OPTIONAL if n in names):
             if name in STATES:
                 info = state['files'][name]
             else:
                 info = meta['datasets'][name]
                 expected = 'partial_decoder_observed' if name in CORE else 'observed_projection'
-                if name in OBSERVED or name==extra:
-                    expected = 'observed'
+                expected = OPTIONAL.get(name,'observed' if name in OBSERVED else expected)
                 check(info['present'] is True and info['status']==expected)
             buf = read(name)
             check(info['bytes']==len(buf) and info['sha256']==hashlib.sha256(buf).hexdigest())
@@ -187,6 +188,7 @@ def import_bundle(path,synthetic=False,total=None):
                 entry.update(kind=kind,typeId=identifier(r['value']) if r['value'] else None)
             elif field=='skills':
                 entry['skillId'] = identifier(r['skill_id']) if r['skill_id'] else None
+                entry['parameterCode'] = number(r['parameter_raw'])
             else:
                 entry['valueRaw'] = identifier(r['value_raw']) if r['value_raw'] else None
                 entry['nodeCountCandidate'] = (number(r['mask_set_bit_count_candidate'])
@@ -223,6 +225,15 @@ def inventory(rows, out, dolls, weapons):
                     upgradeCandidate=number(r['upgrade_level_candidate']),options=[])
         parts[uid]=part
         out['attachments'].append(part)
+    slotted=set()
+    for r in positioned(rows.get('weapon_slot_observations.csv',[]),'weapon_uid','wire_position'):
+        w=weapon_records[r['weapon_uid']]
+        uid=r['attachment_uid']
+        key=ref(parts,uid)
+        if key:
+            check(key not in slotted and parts[uid]['weaponKey']==w['key'])
+            slotted.add(key)
+        w.setdefault('attachmentSlots',[]).append(dict(position=number(r['wire_position']),attachmentKey=key))
     for uid,r in index(rows['common_keys.csv'],'uid').items():
         key=dict(key=f'k{len(keys)+1}',typeId=identifier(r['key_id']),keyType=number(r['key_type']))
         keys[uid]=key
@@ -244,7 +255,8 @@ def inventory(rows, out, dolls, weapons):
                                  baseMilliCandidate=number(r['base_stat_milli_candidate']),
                                  amplifiedMilliCandidate=number(r['amplified_stat_milli_candidate'])))
             else:
-                opts.append(dict(position=pos,typeId=identifier(r['option_id']),tier=number(r['option_level'])))
+                opts.append(dict(position=pos,typeId=identifier(r['option_id']),tier=number(r['option_level']),
+                                 featureGroupId=identifier(r['feature_group_id']) if r['feature_group_id'] else None))
     for r in rows['attachments.csv']:
         count=number(r['affix_count'])
         if count is None:
@@ -259,6 +271,8 @@ def inventory(rows, out, dolls, weapons):
         check(flag in ('','1','0'))
         item['lockedCandidate']=None if flag=='' else flag=='1'
     check(len(rows['equipment-state.csv'])==len(parts)+len(weapons))
+    current={'common_key':{r['value'] for r in rows['doll_key_values.csv'] if r['kind'] in ('common_uids','bond_uids')},
+             'remolding':{r['uid'] for r in rows['doll_core_slots.csv']}}
     for r in rows['equipment_owner_links.csv']:
         check(r['kind'] in ('common_key','remolding'))
         obj=lookup[r['kind']][r['uid']]
@@ -269,9 +283,10 @@ def inventory(rows, out, dolls, weapons):
         if status=='verified':
             obj['dollKey']=dolls[r['owner_doll_id']]['key']
             obj['ownerState']='linked'
-        elif status=='detached' and r['owner_doll_id']=='0':
+        elif (status=='detached' and r['uid'] not in current[r['kind']] and
+              (r['owner_doll_id']=='0' or (not r['owner_doll_id'] and r['owner_field_present']=='0'))):
             obj['ownerState']='unequipped'
-        elif status!='detached':
+        else:
             warn(obj['key']+':checkOwner')
     check(len(rows['equipment_owner_links.csv'])==len(keys)+len(growth))
     for r in positioned(rows['doll_core_slots.csv'],'doll_id','slot'):
@@ -323,12 +338,37 @@ def saved_formations(rows,out,dolls,weapons,lookup):
         dk=saved_ref(pos,dolls,code,'verified' if code in dolls else 'unmatched' if code else 'empty')
         wk=saved_ref(pos,weapons,r['weapon_uid'],r['weapon_reference_status'])
         m=dict(slot=number(slot),dollKey=dk,weaponKey=wk,equipment=[],keys=[])
+        if r['core_present']=='1':
+            m['coreLevel']=number(r['core_level'])
+        if r['skill_setting_present']=='1':
+            m['skillModeCode']=number(r['skill_mode_code'])
         if dk and wk and dolls[code]['weaponKey'] and dolls[code]['weaponKey']!=wk:
             out['warnings'].append('f'+pos+':differentWeapon:'+dk)
         members[pos,slot]=m
         forms[pos]['members'].append(m)
     for pos,r in groups.items():
         check(len(forms[pos]['members'])==number(r['slot_count']))
+    variants={}
+    for r in positioned(rows.get('formation_slot_skill_variants.csv',[]),'formation_position','slot_position','variant_position'):
+        slot=(r['formation_position'],r['slot_position'])
+        check(r['active'] in ('0','1',''))
+        variant=dict(position=number(r['variant_position']),submodeCode=number(r['submode_code']),
+                     active=None if not r['active'] else r['active']=='1',skills=[])
+        members[slot].setdefault('skillVariants',[]).append(variant)
+        variants[slot+(r['variant_position'],)]=(variant,number(r['skill_count']))
+    for r in positioned(rows.get('formation_slot_skills.csv',[]),'formation_position','slot_position','variant_position','skill_position'):
+        variant,_=variants[r['formation_position'],r['slot_position'],r['variant_position']]
+        verified=r['reference_status']=='verified'
+        if not verified:
+            out['warnings'].append('f'+r['formation_position']+':unresolvedSkill')
+        variant['skills'].append(dict(position=number(r['skill_position']),
+            skillId=identifier(r['skill_id']) if verified else None,parameterCode=number(r['parameter_code'])))
+    for variant,count in variants.values():
+        check(len(variant['skills'])==count)
+    for r in rows['formation_slots.csv']:
+        m=members[r['formation_position'],r['slot_position']]
+        if r['skill_variant_count'] and len(m.get('skillVariants',[]))!=number(r['skill_variant_count']):
+            out['warnings'].append('f'+r['formation_position']+':incompleteSkillVariants')
     for r in positioned(rows['formation_slot_equipment_refs.csv'],'formation_position',
                         'slot_position','source_field','reference_position'):
         pos=r['formation_position']

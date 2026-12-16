@@ -13,6 +13,9 @@ from gf2_bundle import import_bundle, BUNDLE
 
 # Public CSV column names, release 1.6.2. No upstream code runs in these tests.
 HEADERS = {
+    'weapon_slot_observations.csv':'weapon_uid wire_position attachment_uid'.split(),
+    'formation_slot_skill_variants.csv':'formation_position slot_position variant_position submode_code active skill_count'.split(),
+    'formation_slot_skills.csv':'formation_position slot_position variant_position skill_position skill_id parameter_code reference_status'.split(),
     'attachments.csv': 'uid part_id upgrade_plan_id upgrade_level_candidate upgrade_reference_status field5_observation_status field6_observation_status weapon_uid affix_reference_status affix_count calibration_status calibration_observation_source'.split(),
     'common_keys.csv': 'uid key_id key_type key_type_reference_status evolution_observation_status evolution_option_count_candidate evolution_stat_code_1 evolution_stage_candidate_1 evolution_stat_code_2 evolution_stage_candidate_2 evolution_stat_code_3 evolution_stage_candidate_3'.split(),
     'items.csv': 'item_id quantity item_category_code item_rarity_code item_reference_status gift_base_affinity_candidate gift_reference_status'.split(),
@@ -84,7 +87,16 @@ def make_zip(path,case='ok'):
         data['additional_doll_observations.csv']=[dict(doll_id=1075,level=1,rank='',
             weapon_uid=UID,weapon_reference_status='verified',promotion_base_doll_id=101,
             promotion_promoted_doll_id=1075,promotion_reference_status='catalog_pair_linked')]
-    if case in ('formations','badref','mixedstate','badoption'):
+    if case in ('formations','badref','mixedstate','badoption','badslot','badskill','conflict'):
+        data['weapon_slot_observations.csv']=[
+            dict(weapon_uid=UID,wire_position=1,attachment_uid=41),
+            dict(weapon_uid=UID,wire_position=2,attachment_uid=41 if case=='badslot' else '')]
+        data['equipment_owner_links.csv'][2]['owner_field_present']=0
+        if case=='conflict':
+            data['doll_key_values.csv'][1]['value']=72
+        variant=dict(formation_position=1,slot_position=1,variant_position=1)
+        data['formation_slot_skill_variants.csv']=[dict(**variant,submode_code=3,active=1,skill_count=2 if case=='badskill' else 1)]
+        data['formation_slot_skills.csv']=[dict(**variant,skill_position=1,skill_id=123,parameter_code=7,reference_status='verified')]
         for i in (1,2):
             data['formation_saved_groups.csv'].append(dict(formation_position=i,slot_count=1,formation_name='PRIVATE'))
             slot=dict(formation_position=i,slot_position=1)
@@ -113,6 +125,8 @@ def make_zip(path,case='ok'):
         status='partial_decoder_observed' if name in ('dolls.csv','weapons.csv','attachments.csv','items.csv','common_keys.csv') else 'observed_projection'
         if name.startswith('formation_') or name in ('attachment_affixes.csv','additional_doll_observations.csv'):
             status='observed'
+        if name=='weapon_slot_observations.csv':
+            status='validated_observed_links'
         meta['datasets'][name]=dict(**digest(files[name]),rows=len(rows),columns=HEADERS[name],
                                     present=True,status=status)
     files['manifest.json']=json.dumps(meta).encode()
@@ -186,7 +200,11 @@ class BundleTests(unittest.TestCase):
         self.assertEqual(out['growthData'][0]['options'][0]['tier'],3)
         self.assertEqual(out['dolls'][0]['growthSlots'][0]['growthKey'],'g1')
         self.assertEqual(out['dolls'][0]['keySlots'][0]['commonKey'],'k1')
-        self.assertEqual(out['commonKeys'][1]['ownerState'],'unknown')
+        self.assertEqual(out['commonKeys'][1]['ownerState'],'unequipped')
+        self.assertEqual([s['attachmentKey'] for s in out['weapons'][0]['attachmentSlots']],['a1',None])
+        variant=out['formations'][0]['members'][0]['skillVariants'][0]
+        self.assertTrue(variant['active'])
+        self.assertEqual(variant['skills'],[dict(position=1,skillId='123',parameterCode=7)])
         self.assertEqual(out['resources']['items'][0]['count'],0)
         self.assertEqual(out['coverage']['tickets'],'unknown')
         self.assertEqual(len(out['formations']),2)
@@ -196,8 +214,15 @@ class BundleTests(unittest.TestCase):
         self.assertNotIn(UID,json.dumps(out))
         self.assertFalse(any('duplicate' in w for w in out['warnings']))
 
+    def test_detached_evidence(self):
+        for case in ('ok','conflict'):
+            make_zip(self.path,case)
+            out=import_bundle(self.path,True)
+            self.assertEqual(out['commonKeys'][1]['ownerState'],'unknown')
+            self.assertIn('k2:checkOwner',out['warnings'])
+
     def test_rejected(self):
-        for case in ('modified','duplicate','broken','mixed','interrupted','count','badref','badoption','mixedstate'):
+        for case in ('modified','duplicate','broken','mixed','interrupted','count','badref','badoption','mixedstate','badslot','badskill'):
             with self.subTest(case=case):
                 make_zip(self.path,case)
                 with self.assertRaises((ValueError,KeyError)):

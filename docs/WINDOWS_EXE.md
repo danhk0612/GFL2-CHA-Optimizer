@@ -3,7 +3,7 @@
 [최신 릴리즈](https://github.com/danhk0612/GFL2-CHA-Optimizer/releases/latest)에서 포터블 EXE와 SHA256SUMS.txt를 받습니다. 코드 서명이 없는 파일입니다. 다운로드한 폴더에서 아래 결과를 SHA256SUMS.txt와 대조하세요.
 
 ```powershell
-Get-FileHash .\GFL2-CHA-Optimizer-0.1.1-portable.exe -Algorithm SHA256
+Get-FileHash .\GFL2-CHA-Optimizer-0.1.2-portable.exe -Algorithm SHA256
 ```
 
 ## 기존 백업으로 시작

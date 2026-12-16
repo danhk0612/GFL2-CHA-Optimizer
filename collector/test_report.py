@@ -57,6 +57,17 @@ class ReportTests(unittest.TestCase):
                     self.assertEqual(r['resources']['items']['rows'],[])
                 self.assertEqual(json.dumps(self.data),original)
 
+    def test_saved_part_on_unselected_weapon(self):
+        self.data['weapons'][0].pop('attachmentSlots')
+        self.data['weapons'].append(dict(key='w2',typeId='999',dollKey=None))
+        self.data['attachments'][0]['weaponKey']='w2'
+        party=json.loads(export(self.data,self.db,'party'))
+        part=party['attachments']
+        first=dict(zip(part['columns'],part['rows'][0]))
+        self.assertTrue(first['ownerOutsideSelection'])
+        self.assertIsNone(first['weaponKey'])
+        self.assertEqual(self.data['attachments'][0]['weaponKey'],'w2')
+
     def test_offline_and_version(self):
         self.data['metadata']['catalogVersion']='missing'
         out=json.loads(export(self.data,self.db))
