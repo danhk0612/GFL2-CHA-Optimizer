@@ -29,6 +29,7 @@ class ReportTests(unittest.TestCase):
             self.db[group]={'items':[]}
 
     def test_projections(self):
+        self.data['dolls'][0]['dupesCandidate']=0
         original=json.dumps(self.data)
         for mode in MODES.values():
             with self.subTest(mode=mode):
@@ -39,6 +40,7 @@ class ReportTests(unittest.TestCase):
                 r=json.loads(raw)
                 self.assertEqual(self.data['coverage'],r['coverage'])
                 self.assertEqual(r['selection']['mode'],mode)
+                self.assertEqual(r['dolls'][0]['dupesCandidate'],0)
                 self.assertEqual(len(r['dolls']),1 if mode=='detail' else 3)
                 self.assertEqual(len(r['formations']),2 if mode in ('all','party') else 0)
                 if mode!='procurement':

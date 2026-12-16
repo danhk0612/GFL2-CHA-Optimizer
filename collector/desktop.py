@@ -17,7 +17,7 @@ from collect import portable_bundle, wait_bundle, copy_protected_bundle
 from gf2_bundle import import_bundle
 from report import MODES, export, write_verified
 
-VERSION='0.1.0'
+VERSION='0.1.1'
 CACHE=HOME/'last-account.json'
 INK='#172838'
 BG='#f0f4f7'
@@ -175,7 +175,8 @@ class App:
         items=[x for x in self.data['dolls'] if self.query.get().strip().lower() in x.get('name',x['typeId']).lower()]
         self.tree.delete(*self.tree.get_children())
         for i,d in enumerate(items):
-            v=(d.get('name',d['typeId']),d['level'],d['dupes'],d['affinityLevel'],d['coreLevel'],
+            rank='0*' if d['dupes'] is None and d.get('dupesCandidate')==0 else d['dupes']
+            v=(d.get('name',d['typeId']),d['level'],rank,d['affinityLevel'],d['coreLevel'],
                '포함' if d['key'] in self.active else '미편성')
             self.tree.insert('','end',iid=d['key'],values=list(map(view_text,v)),tags=('even' if i%2 else 'odd',))
         self.title.config(text=f'보유 인형   {len(items)}')
@@ -211,8 +212,9 @@ class App:
         self.active={m['dollKey'] for f in data['formations'] for m in f['members'] if m['dollKey']}
         for metric,field in zip(self.metrics,('dolls','weapons','attachments','commonKeys','growthData','items','formations')):
             metric.config(text=f"{len(data['resources']['items'] if field=='items' else data[field]):,}")
-        missing=sum(x['dupes'] is None for x in data['dolls'])
-        self.missing.config(text=f'돌파 미확인 {missing}명  ·  — 미확인 값\n재화·티켓 총액 및 조달 기록 미확인\n게임 내 보유 총수와 대조해 주세요.')
+        estimated=sum(x['dupes'] is None and x.get('dupesCandidate')==0 for x in data['dolls'])
+        missing=sum(x['dupes'] is None for x in data['dolls'])-estimated
+        self.missing.config(text=f'0* 명함 추정 {estimated}명  ·  돌파 미확인 {missing}명\n재화·티켓 총액 및 조달 기록 미확인\n게임 내 보유 총수와 대조해 주세요.')
         stamp=datetime.fromisoformat(data['metadata']['observedAt']).astimezone().strftime('%Y.%m.%d   %H:%M')
         source='가상 계정' if data['metadata']['synthetic'] else '로그인 백업'
         ref='한국어 도감 연결됨' if db and data['metadata']['catalogVersion']==REFERENCE else '도감 미연결 · 일부 이름은 ID로 표시'

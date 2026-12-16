@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-$name = 'GFL2-CHA-Optimizer-0.1.0-portable'
+$name = 'GFL2-CHA-Optimizer-0.1.1-portable'
 $out = Join-Path $PSScriptRoot 'release'
 $work = Join-Path $env:TEMP ("gfl2-build-" + [guid]::NewGuid())
 $src = Join-Path $PSScriptRoot 'collector'

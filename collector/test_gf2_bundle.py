@@ -141,6 +141,26 @@ class BundleTests(unittest.TestCase):
         self.root=Path(tmp.name)
         self.path=self.root/BUNDLE
 
+    def test_rank_zero_and_absent(self):
+        import gf2_bundle
+        make_zip(self.path)
+        meta,rows=gf2_bundle.tables(self.path)
+        labels=json.loads(Path(gf2_bundle.__file__).with_name('doll_names_ko.json').read_bytes())
+        meta['reference_data']['sha256']=labels['referenceSha256']
+        a,b,c=rows['dolls.csv']
+        a['rank_reference_status']=b['rank_reference_status']='catalog_consistent'
+        c['rank_reference_status']='field_absent'
+        with patch('gf2_bundle.tables',return_value=(meta,rows)), patch.object(Path,'read_bytes',return_value=json.dumps({
+                'referenceSha256':labels['referenceSha256'],'names':{'103':'예시'}}).encode()):
+            dolls=import_bundle(self.path,True)['dolls']
+            self.assertEqual([d['dupes'] for d in dolls],[6,0,None])
+            self.assertEqual([d.get('dupesCandidate') for d in dolls],[None,None,0])
+            meta['reference_data']['sha256']='a'*64
+            self.assertNotIn('dupesCandidate',import_bundle(self.path,True)['dolls'][2])
+            meta['reference_data']['sha256']=labels['referenceSha256']
+            c['rank_reference_status']='unknown'
+            self.assertNotIn('dupesCandidate',import_bundle(self.path,True)['dolls'][2])
+
     def test_without_formations(self):
         make_zip(self.path)
         out=import_bundle(self.path,True,3)

@@ -75,7 +75,7 @@ def select(source,mode,selected=None):
     if mode=='equipment':
         return data
     if mode=='procurement':
-        data['dolls']=[{k:d.get(k) for k in ('key','typeId','name','level','rank','dupes')} for d in data['dolls']]
+        data['dolls']=[{k:d[k] for k in ('key','typeId','name','level','rank','dupes','dupesCandidate') if k in d} for d in data['dolls']]
         data.pop('additionalForms',None)
         data.update(weapons=[],attachments=[],growthData=[],commonKeys=[])
         data['warnings']=['rosterNotVerifiedInGame','procurementHistoryUnknown','currencyAndTicketTotalsUnknown']
@@ -114,7 +114,7 @@ def export(source,db,mode='all',selected=None):
     data['guide']={
         'tables':'columns 순서로 rows를 읽는다. key는 이 파일 안에서만 유효한 개체 참조, typeId는 도감 번호다. reference의 분류별 번호로 이름을 찾는다.',
         'limits':'coverage는 수집 범위다. null은 미확인이다. 선택에서 제외된 항목과 빈 목록을 미보유로 해석하지 않는다. 미확인 재화와 티켓은 0으로 가정하지 않는다.',
-        'progress':'dupes는 도감과 일치한 돌파 단계다. rank 누락은 명함으로 확정하지 않는다. Candidate는 추정값이다. skills는 관측한 설정으로 전체 스킬 레벨이 아니다.',
+        'progress':'dupes는 도감과 일치한 돌파 단계다. 게임 돌파 표시 –는 0돌(명함)이다. dupesCandidate=0은 백업 필드 생략으로 추정한 명함이다. Candidate는 추정값이다. skills는 관측한 설정으로 전체 스킬 레벨이 아니다.',
         'equipment':'저장 편성은 현재 장착과 다를 수 있다. additionalForms는 보유 수에 더하지 않는다. MilliCandidate는 표시 단위의 1/1000이다.'}
     for group,fields in NESTED.items():
         if data[group]:

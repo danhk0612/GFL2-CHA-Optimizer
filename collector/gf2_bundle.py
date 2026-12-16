@@ -140,6 +140,8 @@ def import_bundle(path,synthetic=False,total=None):
             out['warnings'].append(key+':unknownName')
         if row['rank_reference_status']=='catalog_consistent' and d['rank'] in range(7):
             d['dupes']=d['rank']
+        elif code in names and row['rank_reference_status']=='field_absent' and row['rank']=='':
+            d['dupesCandidate']=0
         dolls[code] = d
         out['dolls'].append(d)
     # Extra observations can describe alternate forms. They do not prove ownership.

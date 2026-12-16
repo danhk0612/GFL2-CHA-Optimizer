@@ -2,11 +2,13 @@
 
 소녀전선2 망명 계정의 **보유 인형, 육성 상태, 장비, 저장 편성**을 정리해 AI에 첨부할 JSON 파일 한 개로 저장하는 Windows 앱입니다. 지원하는 로그인 백업이 있으면 인형마다 화면을 캡처할 필요가 없습니다.
 
-**[Windows x64 포터블 다운로드](https://github.com/danhk0612/GFL2-CHA-Optimizer/releases/download/v0.1.0/GFL2-CHA-Optimizer-0.1.0-portable.exe)** · [릴리즈와 SHA-256](https://github.com/danhk0612/GFL2-CHA-Optimizer/releases/latest) · [실행 안내](docs/WINDOWS_EXE.md) · [수집 범위와 출처](docs/DATA.md)
+**[Windows x64 포터블 다운로드](https://github.com/danhk0612/GFL2-CHA-Optimizer/releases/download/v0.1.1/GFL2-CHA-Optimizer-0.1.1-portable.exe)** · [릴리즈와 SHA-256](https://github.com/danhk0612/GFL2-CHA-Optimizer/releases/latest) · [실행 안내](docs/WINDOWS_EXE.md) · [수집 범위와 출처](docs/DATA.md)
 
 ![보유 인형과 육성 상태, 장비 수량 및 내보내기 메뉴](docs/images/export.png)
 
-화면은 가상 계정 예시입니다. 한국 서버 Steam판의 실제 백업에서 저장 편성 밖 인형과 1레벨 인형까지 확인했습니다. **게임 내 보유 총수와 육성 수치의 일치 여부는 검증 중입니다.** 화면의 — 와 JSON의 `null`은 미확인 값입니다.
+화면은 가상 계정 예시입니다. 한국 서버 Steam판의 실제 백업에서 저장 편성 밖 인형과 1레벨 인형까지 확인했습니다. 대표 인형 3명의 레벨과 상한을 게임에서 대조했습니다. 전체 수량은 미보유 목록과 공개 도감으로 교차 확인했으며, 모든 인형의 육성 상태를 검증하지는 않았습니다.
+
+게임에서 돌파 기호 **–** 는 0돌(명함)입니다. 앱에서는 백업에서 추정한 명함을 **`0*`**, 미확인 값을 **—** 로 표시합니다. v0.1.0 사용자는 기존 백업 ZIP을 한 번 다시 열면 새 판정이 적용됩니다.
 
 ## 처음 사용하기
 
@@ -48,4 +50,4 @@ python -m pip install pyinstaller==6.22.2
 ./build.ps1
 ```
 
-빌드 결과는 `release`에 생성됩니다. [v0.1.0 변경 사항](docs/RELEASE_NOTES_0.1.0.md)
+빌드 결과는 `release`에 생성됩니다. [v0.1.1 변경 사항](docs/RELEASE_NOTES_0.1.1.md)
