@@ -1,6 +1,7 @@
+param([string]$OutputDirectory = (Join-Path $PSScriptRoot 'release'))
 $ErrorActionPreference = 'Stop'
-$name = 'GFL2-CHA-Optimizer-0.1.2-portable'
-$out = Join-Path $PSScriptRoot 'release'
+$name = 'GFL2-CHA-Optimizer-0.2.0-portable'
+$out = $OutputDirectory
 $work = Join-Path $env:TEMP ("gfl2-build-" + [guid]::NewGuid())
 $src = Join-Path $PSScriptRoot 'collector'
 python -m PyInstaller --clean --noconfirm --onefile --windowed --name $name `

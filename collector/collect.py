@@ -11,7 +11,7 @@ import zipfile
 from datetime import datetime, timezone
 from pathlib import Path
 from convert import convert, empty
-from gf2_bundle import BUNDLE, VERSION, import_bundle
+from gf2_bundle import BUNDLE, VERSION, UnsupportedBundle, import_bundle, version_tuple
 
 ROOT = Path(__file__).resolve().parent
 NAMES = {s.replace(' ', ''): s for s in (ROOT/'names.txt').read_text('utf8').splitlines()}
@@ -227,8 +227,27 @@ def portable_bundle():
             'GF2-csv_exporter'/VERSION/'portable'/BUNDLE)
 
 
+def managed_bundle(path):
+    # Only the fixed backup filename under a versioned portable installation.
+    base=portable_bundle().parents[2]
+    if (path.name!=BUNDLE or path.parent.parent.parent!=base or
+            not re.fullmatch(r'portable(?:-[a-f0-9]{16}(?:-[1-9][0-9]*)?)?',path.parent.name)):
+        return False
+    try:
+        return (version_tuple(path.parent.parent.name)>=version_tuple(VERSION)
+                and path.resolve()==base.resolve()/path.relative_to(base))
+    except (ValueError,OSError):
+        return False
+
+
+def managed_backups():
+    base=portable_bundle().parents[2]
+    return [folder/BUNDLE for folder in base.glob('*/portable*')
+            if folder.is_dir() and managed_bundle(folder/BUNDLE)]
+
+
 def copy_protected_bundle(path):
-    if path!=portable_bundle() or path.is_symlink():
+    if not managed_bundle(path) or path.is_symlink():
         raise PermissionError('전용 폴더의 정상 백업만 복사할 수 있습니다.')
     target = Path(os.environ['LOCALAPPDATA'])/'GFL2-CHA-Optimizer'/'imports'/uuid.uuid4().hex
     target.mkdir(parents=True,exist_ok=False)
@@ -300,7 +319,10 @@ def main():
     if args.mode=='watch':
         if args.synthetic and not args.folder:
             parser.error('합성 테스트용 폴더를 지정하세요.')
-        path = args.folder/BUNDLE if args.folder else portable_bundle()
+        choices=[args.folder/BUNDLE] if args.folder else managed_backups()
+        if len(choices)>1:
+            parser.error('수집기 폴더가 둘 이상입니다. 기다릴 백업 폴더를 지정하세요.')
+        path=choices[0] if choices else portable_bundle()
         start = time.time()
         print('새 로그인 백업을 기다립니다. 취소는 Ctrl+C',flush=True)
         out = wait_bundle(path,start,args.total,args.synthetic)
@@ -309,7 +331,7 @@ def main():
         if not path:
             choices = [ROOT/BUNDLE]
             if not args.synthetic and os.getenv('LOCALAPPDATA'):
-                choices.append(portable_bundle())
+                choices.extend(managed_backups())
             available = [p for p in choices if p.is_file()]
             if not available:
                 parser.error('정상 백업 ZIP을 찾지 못했습니다.')
@@ -327,6 +349,10 @@ def main():
         folder = args.folder
     if args.mode not in ('bundle','watch'):
         out = collect(folder,args.mode!='logger',args.synthetic,args.total,since)
+    else:
+        from catalogs import cached, enrich
+        db,_=cached(out['metadata']['catalogVersion'])
+        enrich(out,db)
     dest = save(out,ROOT/('synthetic' if args.synthetic else 'previews'))
     print('부분 결과',dest)
     print('인형 후보 또는 참조',len(out['dolls']),'경고',out['warnings'])
@@ -337,5 +363,7 @@ if __name__=='__main__':
         main()
     except KeyboardInterrupt:
         sys.exit('취소했습니다.')
+    except UnsupportedBundle as error:
+        sys.exit(str(error))
     except (OSError,ValueError,KeyError,TypeError,AttributeError,csv.Error,subprocess.SubprocessError,zipfile.BadZipFile):
         sys.exit('수집 실패. 입력 파일 형식, 실행 시각, 접근 권한과 Windows 한·영 OCR을 확인하세요.')

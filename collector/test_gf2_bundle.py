@@ -53,7 +53,7 @@ def digest(blob):
     return dict(bytes=len(blob),sha256=hashlib.sha256(blob).hexdigest())
 
 
-def make_zip(path,case='ok'):
+def make_zip(path,case='ok',*,metadata=None,edit=None):
     data={
         'attachments.csv':[dict(uid=41,part_id=5,weapon_uid=UID,affix_count=1),
                            dict(uid=42,part_id=5,weapon_uid=0,affix_count=0)],
@@ -111,6 +111,8 @@ def make_zip(path,case='ok'):
         data['dolls.csv'].append(data['dolls.csv'][0])
     if case=='broken':
         data['doll_skills.csv'][0]['doll_id']=999
+    if edit:
+        edit(data)
     meta=dict(schema_id='gfl2-user-csv-backup',schema_version=1,
               counts=dict(dolls=4 if case=='count' else len(data['dolls.csv']),weapons=1,
                           attachments=2,common_keys=2,items=2,remoldings=1,formations=len(data['formation_saved_groups.csv'])),
@@ -119,6 +121,8 @@ def make_zip(path,case='ok'):
               exported_at='2026-12-16T00:00:00+00:00',reference_data=dict(sha256='a'*64),
               account_packet_coverage=dict(all_13_decoded_without_error=True),
               datasets={},nickname='SECRET')
+    if metadata:
+        meta.update(metadata)
     files={}
     for name,rows in data.items():
         files[name]=raw_csv(name,rows)

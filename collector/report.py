@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 import tempfile
-from assets import REFERENCE, DATA_VERSION
+from catalogs import matched, enrich
 
 MODES={'전체 계정':'all','파티 구성':'party','인형 상세':'detail','장비 비교':'equipment','조달 계획':'procurement'}
 STATS={1:'공격력',2:'체력',4:'방어력',9:'치명률%',10:'치명 피해%',29:'공격력%',30:'체력%',33:'방어력%'}
@@ -17,8 +17,12 @@ def table(records):
 
 
 def references(data,db):
-    if not db or data['metadata']['catalogVersion']!=REFERENCE:
+    spec=matched(data,db)
+    if not spec:
         return {}
+    if 'additionalForms' in data:
+        data['additionalForms']=[dict(form) for form in data['additionalForms']]
+    enrich(data,db)
     ref=db['account_reference']
     index={str(r['id']):r for r in ref['items']}
     weapons={str(r['id']):r for r in db['weapons']['items']}
@@ -32,7 +36,7 @@ def references(data,db):
         if entry:
             doll.update(role=entry['duty_ko'],weaponType=entry['weapon_type_ko'],rarity=entry['rarity'],
                         levelCap=caps.get((base.get(entry['id']),doll.get('classStage'))))
-    result={'version':DATA_VERSION}
+    result={'version':spec.version}
     key_ids={k['typeId'] for d in data['dolls'] for k in d.get('keys',[])}
     key_ids.update(k['typeId'] for f in data['formations'] for m in f['members'] for k in m['keys'])
     for group in ('weapons','attachments','commonKeys','growthData','items'):
@@ -78,7 +82,9 @@ def select(source,mode,selected=None):
         data['dolls']=[{k:d[k] for k in ('key','typeId','name','level','rank','dupes','dupesCandidate') if k in d} for d in data['dolls']]
         data.pop('additionalForms',None)
         data.update(weapons=[],attachments=[],growthData=[],commonKeys=[])
-        data['warnings']=['rosterNotVerifiedInGame','procurementHistoryUnknown','currencyAndTicketTotalsUnknown']
+        data['warnings']=['rosterNotVerifiedInGame','procurementHistoryUnknown','currencyAndTicketTotalsUnknown']+[
+            w for w in data['warnings'] if w=='newerExporterCompatibleSchema' or
+            w.endswith((':unknownName',':rankFieldAbsent',':unknownRankRange'))]
         return data
     if mode=='detail':
         data['dolls']=[r for r in data['dolls'] if r['key']==selected]
